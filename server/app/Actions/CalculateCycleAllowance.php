@@ -29,6 +29,17 @@ class CalculateCycleAllowance
             ->get();
         $allSessions = $dailyAssignments->flatMap(fn (ShiftAssignment $item) => $item->sessions);
         $verifiedMinutes = $allSessions->sum(fn ($session) => $session->attendanceRecord?->verified_minutes ?? 0);
+        $allowanceMinutes = $allSessions->sum(function ($session): int {
+            $record = $session->attendanceRecord;
+            if (! $record?->check_out_at || $record->needs_review) {
+                return 0;
+            }
+
+            return min(
+                $session->scheduledMinutes(),
+                $record->verified_minutes + max(0, (int) $record->raw_late_minutes),
+            );
+        });
         $sessionIds = $allSessions->pluck('id');
         $hasApprovedException = LatePermission::query()->whereIn('shift_session_id', $sessionIds)->where('status', 'APPROVED')->exists()
             || AttendanceCorrection::query()->whereIn('shift_session_id', $sessionIds)->where('status', 'APPROVED')->exists();
@@ -38,7 +49,7 @@ class CalculateCycleAllowance
 
         $status = match (true) {
             ! $result->rate_snapshot['configured'] => 'CONFIGURATION_REQUIRED',
-            $verifiedMinutes >= 480 || ($hasApprovedException && $closed) => 'ELIGIBLE',
+            $allowanceMinutes >= 480 || ($hasApprovedException && $closed) => 'ELIGIBLE',
             $closed => 'NO_VERIFIED_ATTENDANCE',
             default => 'PENDING_VERIFICATION',
         };
