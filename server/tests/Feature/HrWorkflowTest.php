@@ -72,6 +72,37 @@ class HrWorkflowTest extends TestCase
         $this->assertSame(12000, $eligible->fresh()->transport_amount);
     }
 
+    public function test_late_checkin_is_recorded_without_reducing_allowance(): void
+    {
+        $employee = $this->employee('ALW-LATE', '2026-01-01');
+        $level = EmployeeLevel::query()->create(['code' => 'L-LATE', 'name' => 'Level Late']);
+        $employee->update(['level_id' => $level->id]);
+        EmployeeLevelAssignment::query()->create(['employee_id' => $employee->id, 'level_id' => $level->id, 'effective_from' => '2026-01-01']);
+        AllowancePolicy::query()->create(['level_id' => $level->id, 'effective_from' => '2026-01-01', 'meal_amount' => 7500, 'transport_amount' => 12000]);
+
+        $template = ShiftTemplate::query()->with('sessions')->where('name', 'Reguler')->firstOrFail();
+        $assignment = app(PublishSchedule::class)->upsert($employee, '2026-10-25', $template, $this->admin);
+        app(PublishSchedule::class)->publish('2026-10-25', '2026-10-25', [$employee->id]);
+        $session = $assignment->sessions()->firstOrFail();
+        $session->update(['policy_snapshot' => [...$session->policy_snapshot, 'checkin_early_minutes' => 60]]);
+        $attendance = app(RecordAttendance::class);
+
+        $this->travelTo($session->start_at->addMinutes(75)->toDateTimeString());
+        $attendance->handle($employee, $this->event($session->id, '55555555-5555-4555-8555-555555555555', 'CHECK_IN'));
+        $this->travelTo($session->end_at->toDateTimeString());
+        $attendance->handle($employee, $this->event($session->id, '66666666-6666-4666-8666-666666666666', 'CHECK_OUT'));
+
+        $record = AttendanceRecord::query()->where('shift_session_id', $session->id)->firstOrFail();
+        $result = AllowanceResult::query()->where('shift_assignment_id', $assignment->id)->firstOrFail();
+
+        $this->assertSame(75, $record->raw_late_minutes);
+        $this->assertTrue($record->is_late);
+        $this->assertSame(465, $record->verified_minutes);
+        $this->assertSame('ELIGIBLE', $result->status);
+        $this->assertSame(7500, $result->meal_amount);
+        $this->assertSame(12000, $result->transport_amount);
+    }
+
     public function test_split_cycle_requires_eight_verified_hours_for_allowance(): void
     {
         $employee = $this->employee('ALW-SPLIT', '2026-01-01');
