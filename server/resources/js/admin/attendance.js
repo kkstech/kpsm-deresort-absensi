@@ -1041,6 +1041,7 @@ let historyState = {
 
 function renderApprovalHistoryItem(item) {
     const initialLetter = esc(item.employee?.name?.charAt(0).toUpperCase() ?? '?');
+    const selfCancelledLatePermission = item.type === 'late' && item.status === 'CANCELLED';
     const avatarHtml = item.employee?.avatar_url
         ? `<img src="${esc(item.employee.avatar_url)}" alt="${esc(item.employee.name ?? '')}" class="avatar workflow-avatar" onerror="this.onerror=null;this.replaceWith(Object.assign(document.createElement('span'),{className:'avatar workflow-avatar',textContent:'${initialLetter}'}))">`
         : `<span class="avatar workflow-avatar">${initialLetter}</span>`;
@@ -1089,7 +1090,7 @@ function renderApprovalHistoryItem(item) {
         <div class="workflow-card-body">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
                 <div><span class="modal-label" style="font-size:12px;color:var(--muted);">Detail:</span> <strong>${esc(item.shift ?? '')}</strong> · ${esc(item.detail ?? '')}</div>
-                <div style="font-size:11.5px;color:var(--muted);">${esc(item.decided_at_formatted ? `Diputuskan: ${item.decided_at_formatted}` : '')}</div>
+                <div style="font-size:11.5px;color:var(--muted);">${esc(item.decided_at_formatted ? `${item.status === 'CANCELLED' ? 'Dibatalkan' : 'Diputuskan'}: ${item.decided_at_formatted}` : '')}</div>
             </div>
             ${item.reason ? `
                 <div class="workflow-reason-box" style="margin-bottom:6px;">
@@ -1097,9 +1098,9 @@ function renderApprovalHistoryItem(item) {
                     <p class="reason-text">${esc(item.reason)}</p>
                 </div>
             ` : ''}
-            <div style="background:var(--surface-soft,#f8fafc);border-left:3px solid ${item.status === 'APPROVED' ? 'var(--success,#16a34a)' : 'var(--danger,#dc2626)'};padding:8px 12px;border-radius:4px;font-size:12.5px;">
+            <div style="background:var(--surface-soft,#f8fafc);border-left:3px solid ${item.status === 'APPROVED' ? 'var(--success,#16a34a)' : item.status === 'REJECTED' ? 'var(--danger,#dc2626)' : 'var(--border,#cbd5e1)'};padding:8px 12px;border-radius:4px;font-size:12.5px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:2px;">
-                    <strong style="color:var(--ink);">${item.status === 'APPROVED' ? 'Disetujui' : 'Ditolak'} oleh: ${esc(item.decided_by)}</strong>
+                    <strong style="color:var(--ink);">${item.status === 'APPROVED' ? 'Disetujui' : item.status === 'REJECTED' ? 'Ditolak' : 'Dibatalkan'} oleh: ${esc(selfCancelledLatePermission ? 'Pemohon' : item.decided_by)}</strong>
                 </div>
                 <div style="color:var(--text-muted);font-size:12px;">Catatan: ${esc(item.decision_reason && item.decision_reason !== '-' ? item.decision_reason : 'Tanpa catatan tambahan')}</div>
             </div>
