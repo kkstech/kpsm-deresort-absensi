@@ -239,10 +239,11 @@ function initReportsUi() {
                 b.setAttribute('aria-selected', String(isCurrent));
             });
 
-            $('#tab-panel-summary').hidden = activeTab !== 'summary';
-            $('#tab-panel-details').hidden = activeTab !== 'details';
-            $('#tab-panel-overtime').hidden = activeTab !== 'overtime';
-            $('#tab-panel-shift-breakdown').hidden = activeTab !== 'shift-breakdown';
+            $$('.report-tab-panel').forEach((panel) => {
+                const isCurrent = panel.id === `tab-panel-${activeTab}`;
+                panel.hidden = !isCurrent;
+                panel.classList.toggle('active', isCurrent);
+            });
 
             state.page = 1;
             loadCurrentTab();
