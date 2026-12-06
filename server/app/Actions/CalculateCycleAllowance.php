@@ -4,11 +4,9 @@ namespace App\Actions;
 
 use App\Models\AllowancePolicy;
 use App\Models\AllowanceResult;
-use App\Models\AttendanceCorrection;
 use App\Models\EmployeeAllowanceOverride;
 use App\Models\EmployeeLevel;
 use App\Models\EmployeeLevelAssignment;
-use App\Models\LatePermission;
 use App\Models\ShiftAssignment;
 use App\Support\Audit;
 use App\Support\WorkTime;
@@ -29,30 +27,7 @@ class CalculateCycleAllowance
             ->get();
         $allSessions = $dailyAssignments->flatMap(fn (ShiftAssignment $item) => $item->sessions);
         $verifiedMinutes = $allSessions->sum(fn ($session) => $session->attendanceRecord?->verified_minutes ?? 0);
-        $allowanceMinutes = $allSessions->sum(function ($session): int {
-            $record = $session->attendanceRecord;
-            if (! $record?->check_out_at || $record->needs_review) {
-                return 0;
-            }
-
-            return min(
-                $session->scheduledMinutes(),
-                $record->verified_minutes + max(0, (int) $record->raw_late_minutes),
-            );
-        });
-        $sessionIds = $allSessions->pluck('id');
-        $hasApprovedException = LatePermission::query()->whereIn('shift_session_id', $sessionIds)->where('status', 'APPROVED')->exists()
-            || AttendanceCorrection::query()->whereIn('shift_session_id', $sessionIds)->where('status', 'APPROVED')->exists();
-        $closed = $allSessions->isNotEmpty() && $allSessions->every(fn ($session) => ($session->attendanceRecord && ($session->attendanceRecord->check_out_at || $session->attendanceRecord->provisional_out_at))
-            || (! $session->attendanceRecord && $session->end_at->lte(WorkTime::now()))
-        );
-
-        $status = match (true) {
-            ! $result->rate_snapshot['configured'] => 'CONFIGURATION_REQUIRED',
-            $allowanceMinutes >= 480 || ($hasApprovedException && $closed) => 'ELIGIBLE',
-            $closed => 'NO_VERIFIED_ATTENDANCE',
-            default => 'PENDING_VERIFICATION',
-        };
+        $status = $result->rate_snapshot['configured'] ? 'ELIGIBLE' : 'CONFIGURATION_REQUIRED';
         $rate = $result->rate_snapshot;
         $before = $result->attributesToArray();
         $result->fill([
@@ -60,7 +35,7 @@ class CalculateCycleAllowance
             'status' => $status,
             'meal_amount' => $status === 'ELIGIBLE' ? $rate['meal_amount'] : 0,
             'transport_amount' => $status === 'ELIGIBLE' ? $rate['transport_amount'] : 0,
-            'calculated_at' => $status === 'PENDING_VERIFICATION' ? null : WorkTime::now(),
+            'calculated_at' => WorkTime::now(),
         ])->save();
         if (($before['status'] ?? null) !== $status || (int) ($before['meal_amount'] ?? 0) !== (int) $result->meal_amount || (int) ($before['transport_amount'] ?? 0) !== (int) $result->transport_amount) {
             Audit::log('allowances.cycle_calculated', $result, $before, $result->attributesToArray());
@@ -118,6 +93,7 @@ class CalculateCycleAllowance
                 'meal_amount' => (int) ($meal ?? 0),
                 'transport_amount' => (int) ($transport ?? 0),
             ];
+            $status = $snapshot['configured'] ? 'ELIGIBLE' : 'CONFIGURATION_REQUIRED';
 
             return AllowanceResult::query()->create([
                 'shift_assignment_id' => $anchorAssignment->id,
@@ -125,7 +101,10 @@ class CalculateCycleAllowance
                 'work_date' => $date,
                 'level_id' => $levelId,
                 'rate_snapshot' => $snapshot,
-                'status' => $snapshot['configured'] ? 'PENDING_VERIFICATION' : 'CONFIGURATION_REQUIRED',
+                'status' => $status,
+                'meal_amount' => $status === 'ELIGIBLE' ? $snapshot['meal_amount'] : 0,
+                'transport_amount' => $status === 'ELIGIBLE' ? $snapshot['transport_amount'] : 0,
+                'calculated_at' => WorkTime::now(),
             ]);
         });
     }

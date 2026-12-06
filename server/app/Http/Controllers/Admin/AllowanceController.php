@@ -283,9 +283,9 @@ class AllowanceController extends Controller
                 'meal_amount' => (int) ($meal ?? 0), 'transport_amount' => (int) ($transport ?? 0), 'retro_reason' => $reason];
             $result->update([
                 'rate_snapshot' => $snapshot,
-                'status' => $levelPolicy ? ($result->verified_minutes > 0 ? 'ELIGIBLE' : $result->status) : 'CONFIGURATION_REQUIRED',
-                'meal_amount' => $levelPolicy && $result->verified_minutes > 0 ? $snapshot['meal_amount'] : 0,
-                'transport_amount' => $levelPolicy && $result->verified_minutes > 0 ? $snapshot['transport_amount'] : 0,
+                'status' => $levelPolicy ? 'ELIGIBLE' : 'CONFIGURATION_REQUIRED',
+                'meal_amount' => $levelPolicy ? $snapshot['meal_amount'] : 0,
+                'transport_amount' => $levelPolicy ? $snapshot['transport_amount'] : 0,
                 'revision' => $result->revision + 1,
                 'calculated_at' => WorkTime::now(),
             ]);

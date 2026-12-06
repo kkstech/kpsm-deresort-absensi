@@ -216,11 +216,12 @@ class ReportTest extends TestCase
             'status' => 'APPROVED',
         ]);
 
-        // Create allowance result
-        AllowanceResult::query()->create([
-            'shift_assignment_id' => $schedule->id,
+        // Set the cycle allowance result.
+        AllowanceResult::query()->updateOrCreate([
             'employee_id' => $employee->id,
             'work_date' => '2026-10-25',
+        ], [
+            'shift_assignment_id' => $schedule->id,
             'rate_snapshot' => ['meal' => 25000, 'transport' => 15000],
             'meal_amount' => 25000,
             'transport_amount' => 15000,

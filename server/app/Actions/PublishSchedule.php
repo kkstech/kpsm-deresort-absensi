@@ -174,6 +174,10 @@ class PublishSchedule
                 Audit::log('schedule.published', $assignment, ['status' => 'DRAFT']);
             }
 
+            foreach ($drafts as $assignment) {
+                app(CalculateCycleAllowance::class)->snapshot($assignment);
+            }
+
             return $drafts->count();
         });
     }

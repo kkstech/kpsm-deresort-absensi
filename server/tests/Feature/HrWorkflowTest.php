@@ -37,7 +37,7 @@ class HrWorkflowTest extends TestCase
         $this->actingAs($this->admin);
     }
 
-    public function test_allowance_is_snapshotted_once_per_cycle_and_waits_for_verified_attendance(): void
+    public function test_published_cycle_receives_full_allowance_without_attendance(): void
     {
         $employee = $this->employee('ALW-1', '2026-01-01');
         $level = EmployeeLevel::query()->create(['code' => 'L2', 'name' => 'Level 2']);
@@ -52,27 +52,36 @@ class HrWorkflowTest extends TestCase
         $session = $assignment->sessions()->firstOrFail();
         $sessionId = $session->id;
 
+        $allowance = AllowanceResult::query()->where('employee_id', $employee->id)->where('work_date', '2026-10-25')->firstOrFail();
+        $this->assertSame('ELIGIBLE', $allowance->status);
+        $this->assertSame(0, $allowance->verified_minutes);
+        $this->assertSame(7500, $allowance->meal_amount);
+        $this->assertSame(12000, $allowance->transport_amount);
+        $this->getJson('/admin/api/allowances?from=2026-10-25&to=2026-10-25')
+            ->assertOk()
+            ->assertJsonPath('data.0.status', 'ELIGIBLE')
+            ->assertJsonPath('summary.eligible_cycles', 1);
+
         $this->travelTo($session->start_at->toDateTimeString());
         $attendance = app(RecordAttendance::class);
         $attendance->handle($employee, $this->event($sessionId, '11111111-1111-4111-8111-111111111111', 'CHECK_IN'));
-        $pending = AllowanceResult::query()->where('shift_assignment_id', $assignment->id)->firstOrFail();
-        $this->assertSame('PENDING_VERIFICATION', $pending->status);
-        $this->assertSame(0, $pending->meal_amount);
+        $this->assertSame('ELIGIBLE', $allowance->fresh()->status);
+        $this->assertSame(7500, $allowance->fresh()->meal_amount);
 
         $this->travelTo($session->end_at->toDateTimeString());
         $attendance->handle($employee, $this->event($sessionId, '22222222-2222-4222-8222-222222222222', 'CHECK_OUT'));
-        $eligible = $pending->fresh();
-        $this->assertSame('ELIGIBLE', $eligible->status);
-        $this->assertSame(480, $eligible->verified_minutes);
-        $this->assertSame(7500, $eligible->meal_amount);
-        $this->assertSame(12000, $eligible->transport_amount);
+        $updatedAllowance = $allowance->fresh();
+        $this->assertSame('ELIGIBLE', $updatedAllowance->status);
+        $this->assertSame(480, $updatedAllowance->verified_minutes);
+        $this->assertSame(7500, $updatedAllowance->meal_amount);
+        $this->assertSame(12000, $updatedAllowance->transport_amount);
 
         AllowancePolicy::query()->create(['level_id' => $level->id, 'effective_from' => '2026-10-26', 'meal_amount' => 9000, 'transport_amount' => 15000]);
-        $this->assertSame(7500, $eligible->fresh()->meal_amount);
-        $this->assertSame(12000, $eligible->fresh()->transport_amount);
+        $this->assertSame(7500, $updatedAllowance->fresh()->meal_amount);
+        $this->assertSame(12000, $updatedAllowance->fresh()->transport_amount);
     }
 
-    public function test_late_checkin_is_recorded_without_reducing_allowance(): void
+    public function test_late_checkin_does_not_reduce_allowance_and_legacy_results_are_recalculated(): void
     {
         $employee = $this->employee('ALW-LATE', '2026-01-01');
         $level = EmployeeLevel::query()->create(['code' => 'L-LATE', 'name' => 'Level Late']);
@@ -101,9 +110,18 @@ class HrWorkflowTest extends TestCase
         $this->assertSame('ELIGIBLE', $result->status);
         $this->assertSame(7500, $result->meal_amount);
         $this->assertSame(12000, $result->transport_amount);
+
+        $record->update(['raw_late_minutes' => 0]);
+        $result->update(['status' => 'NO_VERIFIED_ATTENDANCE', 'meal_amount' => 0, 'transport_amount' => 0]);
+        $migration = require database_path('migrations/2026_12_06_053908_recalculate_scheduled_cycle_allowances.php');
+        $migration->up();
+
+        $this->assertSame('ELIGIBLE', $result->fresh()->status);
+        $this->assertSame(7500, $result->fresh()->meal_amount);
+        $this->assertSame(12000, $result->fresh()->transport_amount);
     }
 
-    public function test_split_cycle_requires_eight_verified_hours_for_allowance(): void
+    public function test_absence_during_part_of_a_split_cycle_does_not_reduce_allowance(): void
     {
         $employee = $this->employee('ALW-SPLIT', '2026-01-01');
         $level = EmployeeLevel::query()->create(['code' => 'L-SPLIT', 'name' => 'Level Split']);
@@ -126,10 +144,10 @@ class HrWorkflowTest extends TestCase
         app(RecordAttendance::class)->handle($employee, $this->event($sessionId, '44444444-4444-4444-8444-444444444444', 'CHECK_OUT'));
 
         $result = AllowanceResult::query()->where('shift_assignment_id', $assignment->id)->firstOrFail();
-        $this->assertSame('PENDING_VERIFICATION', $result->status);
+        $this->assertSame('ELIGIBLE', $result->status);
         $this->assertSame(240, $result->verified_minutes);
-        $this->assertSame(0, $result->meal_amount);
-        $this->assertSame(0, $result->transport_amount);
+        $this->assertSame(8000, $result->meal_amount);
+        $this->assertSame(14000, $result->transport_amount);
         $this->assertSame(1, AllowanceResult::query()->where('shift_assignment_id', $assignment->id)->count());
     }
 
